@@ -3,6 +3,15 @@
 Tutte le modifiche rilevanti a **MemoBam** sono documentate in questo file.
 Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e il progetto adotta il [Semantic Versioning](https://semver.org/lang/it/).
 
+## [2.2.0] - 2026-12-01
+
+### Aggiunto
+- **Screen elegante di condivisione per le righe del Diario (`#diaryShareModal`)**: generazione automatica su Canvas Retina (`1440px`) di una card PNG ad alta risoluzione con logo vettoriale **MemoBam**, data/ora, badge stato (`✓ Completata` / `⏳ Da terminare`), badge categoria colorato, testo formattato (grassetto, corsivo, elenchi puntati, caselle di spunta vettoriali) ed elenco allegati, con selettore istantaneo **☀️ Card Chiara / 🌙 Card Scura**.
+- **Azioni rapide di condivisione ottimizzate per PC**: pulsanti **📋 Copia Screen** (anche tramite `Ctrl+C` a finestra aperta per incollare subito con `Ctrl+V` su WhatsApp, Mail, Teams o Telegram), **💾 Salva PNG**, **📝 Copia Testo** e **📤 Condividi con App**.
+
+### Risolto
+- **Condivisione Diario su PC**: eliminato il problema per cui `navigator.share` falliva o perdeva l'attivazione utente su Windows durante il caricamento asincrono; i file dello Screen e degli allegati vengono ora preparati in anticipo in memoria prima dell'invocazione nativa.
+
 ## [2.1.1] - 2026-11-24
 
 ### Migliorato

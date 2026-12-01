@@ -69,7 +69,7 @@
         <div class="brand-text-group">
           <div class="brand-title-row">
             <h1 class="brand-title">MemoBam</h1>
-            <span class="version-label">v2.1.1</span>
+            <span class="version-label">v2.2.0</span>
             <span class="brand-subtitle desktop-only">• Archivio Lavori &amp; Diario</span>
           </div>
           <span id="storageBadge" class="storage-badge" title="Origine dati attiva">Cache Locale (Offline)</span>
@@ -534,7 +534,7 @@
         <div class="credits-brand">
           <img src="./icons/icon.svg" alt="MemoBam" class="credits-app-icon">
           <div>
-            <div class="credits-app-name">MemoBam <span class="version-label">v2.1.1</span></div>
+            <div class="credits-app-name">MemoBam <span class="version-label">v2.2.0</span></div>
             <div class="credits-author">Creato da <strong>Bruno Astemio</strong></div>
           </div>
         </div>
@@ -676,6 +676,46 @@
       </div>
       <div class="modal-footer">
         <button id="closeCategoriesFooterBtn" type="button" class="btn btn-neutral">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Diary Row Elegant Share Screen Modal -->
+  <div id="diaryShareModal" class="modal-backdrop hidden" role="dialog" aria-modal="true"
+    aria-labelledby="diaryShareModalTitle">
+    <div class="modal-card modal-card-lg diary-share-modal-card">
+      <div class="modal-header diary-share-modal-header">
+        <div class="detail-header-info">
+          <h3 id="diaryShareModalTitle">📸 Screen Condivisione Diario</h3>
+          <span id="diaryShareSubtitle" class="detail-timestamp">Copia l'immagine con un clic e incollala su WhatsApp, Mail o Teams (Ctrl+V)</span>
+        </div>
+        <div class="diary-share-header-controls">
+          <button id="diaryShareThemeBtn" type="button" class="btn btn-neutral btn-xs"
+            title="Cambia stile chiaro/scuro dello Screen">☀️ Card Chiara</button>
+          <button id="closeDiaryShareModalBtn" class="icon-btn" type="button" aria-label="Chiudi">✕</button>
+        </div>
+      </div>
+
+      <div class="modal-body diary-share-modal-body">
+        <div class="diary-share-stage">
+          <img id="diarySharePreviewImg" class="diary-share-preview-img" alt="Anteprima Screen riga diario">
+        </div>
+      </div>
+
+      <div class="modal-footer modal-footer-split diary-share-footer">
+        <div class="modal-footer-actions-left">
+          <button id="diaryShareCopyImgBtn" type="button" class="btn btn-primary btn-sm"
+            title="Copia lo Screen negli appunti per incollarlo ovunque (Ctrl+V)">📋 Copia Screen</button>
+          <button id="diaryShareDownloadBtn" type="button" class="btn btn-soft-blue btn-sm"
+            title="Salva lo Screen come file immagine PNG">💾 Salva PNG</button>
+          <button id="diaryShareCopyTextBtn" type="button" class="btn btn-neutral btn-sm"
+            title="Copia solo il testo della nota negli appunti">📝 Copia Testo</button>
+          <button id="diaryShareSystemBtn" type="button" class="btn btn-soft-purple btn-sm hidden"
+            title="Invia tramite menu di condivisione del sistema">📤 Condividi con App</button>
+        </div>
+        <div class="modal-footer-actions-right">
+          <button id="cancelDiaryShareBtn" type="button" class="btn btn-neutral">Chiudi</button>
+        </div>
       </div>
     </div>
   </div>

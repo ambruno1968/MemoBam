@@ -1,11 +1,11 @@
 # MemoBam
 
-Applicazione **MemoBam** (**v2.1.1**) per gestire **Archivio Documenti**, **Diario Giornaliero** e **Post-IT** su **PC**, **ChromeOS** e **Smartphone**.
+Applicazione **MemoBam** (**v2.2.0**) per gestire **Archivio Documenti**, **Diario Giornaliero** e **Post-IT** su **PC**, **ChromeOS** e **Smartphone**.
 
 ## Caratteristiche principali
 
 - **Archivio Documenti Drag & Drop**: trascinamento o selezione di file con titolo personalizzato e note opzionali, data (`dd/MM/yyyy`) e ora (`HH:mm:ss`) automatiche, apertura file, modifica titolo/note ed eliminazione con conferma.
-- **Diario Giornaliero**: selezione automatica del giorno odierno, pulsanti `Oggi` / `Tutti i giorni`, ricerca multi-giorno, toolbar di formattazione (`B`, `I`, `• Elenco`, `☑ Spunta` secondaria non ripetibile sulla stessa riga), finestra di dettaglio (`Apri`), allegati in bozza e su righe esistenti (con drag & drop diretto sulla riga), colori pastello alternati.
+- **Diario Giornaliero**: selezione automatica del giorno odierno, pulsanti `Oggi` / `Tutti i giorni`, ricerca multi-giorno, toolbar di formattazione (`B`, `I`, `• Elenco`, `☑ Spunta` secondaria non ripetibile sulla stessa riga), finestra di dettaglio (`Apri`), condivisione tramite **Screen grafico PNG ad alta risoluzione** (copia negli appunti `Ctrl+C`/`Ctrl+V`, salvataggio PNG, copia testo e invio ad app), allegati in bozza e su righe esistenti (con drag & drop diretto sulla riga), colori pastello alternati.
 - **Spunta "Fatto" e Banner "Da terminare"**: casella `Fatto` su ogni scheda e riga del diario, evidenziazione in ambra per gli elementi in sospeso e barra di avviso in alto con elenco espandibile e pulsanti rapidi **Apri** e **✓ Fatto**.
 - **Filtro allegati Diario in Archivio**: spunta **`Escludi allegati provenienti dal Diario`** attiva di default.
 - **Tema Chiaro / Scuro** (`🌙 Scuro` / `☀️ Chiaro`) e filigrana **MemoBam** sullo sfondo.

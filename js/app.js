@@ -260,6 +260,17 @@ const els = {
   closeFilePreviewTopBtn: document.getElementById('closeFilePreviewTopBtn'),
   filePreviewBody: document.getElementById('filePreviewBody'),
 
+  diaryShareModal: document.getElementById('diaryShareModal'),
+  diaryShareSubtitle: document.getElementById('diaryShareSubtitle'),
+  diaryShareThemeBtn: document.getElementById('diaryShareThemeBtn'),
+  closeDiaryShareModalBtn: document.getElementById('closeDiaryShareModalBtn'),
+  diarySharePreviewImg: document.getElementById('diarySharePreviewImg'),
+  diaryShareCopyImgBtn: document.getElementById('diaryShareCopyImgBtn'),
+  diaryShareDownloadBtn: document.getElementById('diaryShareDownloadBtn'),
+  diaryShareCopyTextBtn: document.getElementById('diaryShareCopyTextBtn'),
+  diaryShareSystemBtn: document.getElementById('diaryShareSystemBtn'),
+  cancelDiaryShareBtn: document.getElementById('cancelDiaryShareBtn'),
+
   entryAttachInput: document.getElementById('entryAttachInput'),
   busyOverlay: document.getElementById('busyOverlay'),
   busyOverlayText: document.getElementById('busyOverlayText'),
@@ -1426,8 +1437,789 @@ async function collectAttachmentsAsFiles(attachments = [], scope = 'diary') {
   return files;
 }
 
+const diaryShareState = {
+  entry: null,
+  cardTheme: 'light',
+  pngBlob: null,
+  pngFile: null,
+  previewUrl: null,
+  fileName: 'MemoBam-Diario.png',
+  shareTitle: 'Nota Diario MemoBam',
+  shareText: '',
+  attachmentFiles: []
+};
+
+function parseHexRgb(hex, fallback = [59, 130, 246]) {
+  const m = String(hex || '').trim().match(/^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/);
+  if (!m) return fallback;
+  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+function rgbaFromHex(hex, alpha) {
+  const [r, g, b] = parseHexRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function formatDiaryShareStamp(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return `${formatDateIt(iso)} • ${formatShortTimeIt(iso)}`;
+  const weekday = d.toLocaleDateString('it-IT', { weekday: 'short' });
+  const capWeekday = weekday ? weekday.charAt(0).toUpperCase() + weekday.slice(1) : '';
+  const datePart = d.toLocaleDateString('it-IT', { day: '2-digit', month: 'long', year: 'numeric' });
+  const timePart = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  return `${capWeekday} ${datePart}  •  ${timePart}`.trim();
+}
+
+function buildDiaryShareFileName(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  const valid = Number.isNaN(d.getTime()) ? new Date() : d;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `MemoBam_Diario_${valid.getFullYear()}-${pad(valid.getMonth() + 1)}-${pad(valid.getDate())}_${pad(valid.getHours())}${pad(valid.getMinutes())}.png`;
+}
+
+function buildDiaryPlainShareText(entry) {
+  const catName = getCategoryName(entry.CategoryId);
+  const lines = [
+    `📓 Diario MemoBam (${formatDateIt(entry.Timestamp)} ${formatShortTimeIt(entry.Timestamp)})`,
+    entry.IsDone ? '✅ Stato: Completata' : '⏳ Stato: Da terminare'
+  ];
+  if (catName) lines.push(`🏷️ Categoria: ${catName}`);
+  const tmp = document.createElement('div');
+  tmp.innerHTML = renderDiaryBodyHtml(entry, 'diary');
+  const extracted = extractEditorPlainText(tmp) || (entry.Text || '').trim();
+  if (extracted) lines.push('', extracted);
+  const atts = entry.Attachments || [];
+  if (atts.length > 0) {
+    lines.push('', `📎 Allegati (${atts.length}): ${atts.map((a) => a.FileName).join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
+function parseDiaryEntryRichBlocks(entry) {
+  const container = document.createElement('div');
+  container.innerHTML = renderDiaryBodyHtml(entry, 'diary');
+
+  const blocks = [];
+  let currentRuns = [];
+  let currentPrefix = null;
+  let lineHasContent = false;
+
+  const flushLine = (forceEmpty = false) => {
+    // Trim leading/trailing pure whitespace on the line while preserving internal spacing
+    const merged = [];
+    for (const r of currentRuns) {
+      if (!r.text) continue;
+      const last = merged[merged.length - 1];
+      if (last && last.bold === r.bold && last.italic === r.italic) {
+        last.text += r.text;
+      } else {
+        merged.push({ ...r });
+      }
+    }
+    if (merged.length > 0) {
+      merged[0].text = merged[0].text.replace(/^[ \t\u00A0]+/, '');
+      merged[merged.length - 1].text = merged[merged.length - 1].text.replace(/[ \t\u00A0]+$/, '');
+    }
+    const nonEmpty = merged.filter((r) => r.text.length > 0);
+
+    if (nonEmpty.length > 0 || currentPrefix) {
+      blocks.push({ prefix: currentPrefix, runs: nonEmpty, isSpacer: false });
+    } else if (forceEmpty && blocks.length > 0 && !blocks[blocks.length - 1].isSpacer) {
+      blocks.push({ prefix: null, runs: [], isSpacer: true });
+    }
+    currentRuns = [];
+    currentPrefix = null;
+    lineHasContent = false;
+  };
+
+  const walk = (node, style) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const raw = (node.nodeValue || '').replace(/\r/g, '');
+      const parts = raw.split('\n');
+      parts.forEach((part, idx) => {
+        if (idx > 0) flushLine(true);
+        const normalized = part.replace(/\t/g, '  ');
+        if (normalized) {
+          currentRuns.push({ text: normalized, bold: style.bold, italic: style.italic });
+          if (normalized.trim()) lineHasContent = true;
+        }
+      });
+      return;
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.tagName.toUpperCase();
+
+    if (tag === 'BR') {
+      flushLine(true);
+      return;
+    }
+
+    if (tag === 'INPUT' && node.type === 'checkbox') {
+      const checked = node.checked || node.hasAttribute('checked');
+      if (!lineHasContent && (!currentPrefix || currentPrefix.type === 'bullet')) {
+        currentPrefix = { type: 'check', checked };
+      } else {
+        currentRuns.push({ text: checked ? ' ☑ ' : ' ☐ ', bold: true, italic: false });
+        lineHasContent = true;
+      }
+      return;
+    }
+
+    const nextStyle = {
+      bold: style.bold || tag === 'B' || tag === 'STRONG',
+      italic: style.italic || tag === 'I' || tag === 'EM'
+    };
+
+    const isBlock = ['DIV', 'P', 'LI', 'UL', 'OL', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4'].includes(tag);
+
+    if (isBlock && (lineHasContent || currentPrefix)) {
+      flushLine(false);
+    }
+
+    if (tag === 'LI') {
+      currentPrefix = { type: 'bullet' };
+    }
+
+    for (const child of node.childNodes) {
+      walk(child, nextStyle);
+    }
+
+    if (['DIV', 'P', 'LI', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4'].includes(tag)) {
+      const isEmptyBlock = !lineHasContent && !currentPrefix;
+      flushLine(isEmptyBlock);
+    }
+  };
+
+  walk(container, { bold: false, italic: false });
+  if (lineHasContent || currentPrefix) {
+    flushLine(false);
+  }
+
+  while (blocks.length > 0 && blocks[blocks.length - 1].isSpacer) {
+    blocks.pop();
+  }
+
+  if (blocks.length === 0) {
+    const fallback = (entry.Text || '').trim() || 'Nota diario senza testo';
+    return [{ prefix: null, runs: [{ text: fallback, bold: false, italic: false }], isSpacer: false }];
+  }
+
+  return blocks;
+}
+
+function setShareCanvasFont(ctx, size, bold = false, italic = false) {
+  const style = italic ? 'italic ' : '';
+  const weight = bold ? '700 ' : '400 ';
+  ctx.font = `${style}${weight}${size}px "Segoe UI", system-ui, -apple-system, Roboto, sans-serif`;
+}
+
+function wrapStyledRuns(ctx, runs, maxWidth, fontSize) {
+  if (!runs || runs.length === 0) {
+    return [[]];
+  }
+  const tokens = [];
+  for (const run of runs) {
+    const pieces = run.text.match(/\S+|\s+/g) || [];
+    for (const p of pieces) {
+      tokens.push({ text: p, bold: run.bold, italic: run.italic, isSpace: /^\s+$/.test(p) });
+    }
+  }
+
+  const lines = [];
+  let currentLine = [];
+  let currentWidth = 0;
+
+  const pushSegment = (lineArr, text, bold, italic, width) => {
+    const last = lineArr[lineArr.length - 1];
+    if (last && last.bold === bold && last.italic === italic) {
+      last.text += text;
+      last.width += width;
+    } else {
+      lineArr.push({ text, bold, italic, width });
+    }
+  };
+
+  for (const tok of tokens) {
+    if (tok.isSpace && currentLine.length === 0) continue;
+    setShareCanvasFont(ctx, fontSize, tok.bold, tok.italic);
+    const w = ctx.measureText(tok.text).width;
+
+    if (currentWidth + w <= maxWidth) {
+      pushSegment(currentLine, tok.text, tok.bold, tok.italic, w);
+      currentWidth += w;
+      continue;
+    }
+
+    if (tok.isSpace) {
+      lines.push(currentLine);
+      currentLine = [];
+      currentWidth = 0;
+      continue;
+    }
+
+    if (currentLine.length > 0) {
+      lines.push(currentLine);
+      currentLine = [];
+      currentWidth = 0;
+    }
+
+    if (w <= maxWidth) {
+      pushSegment(currentLine, tok.text, tok.bold, tok.italic, w);
+      currentWidth = w;
+    } else {
+      // Break ultra-long unbroken word/URL safely across lines
+      let chunk = '';
+      let chunkW = 0;
+      for (const ch of tok.text) {
+        const chW = ctx.measureText(ch).width;
+        if (chunkW + chW > maxWidth && chunk) {
+          pushSegment(currentLine, chunk, tok.bold, tok.italic, chunkW);
+          lines.push(currentLine);
+          currentLine = [];
+          chunk = ch;
+          chunkW = chW;
+        } else {
+          chunk += ch;
+          chunkW += chW;
+        }
+      }
+      if (chunk) {
+        pushSegment(currentLine, chunk, tok.bold, tok.italic, chunkW);
+        currentWidth = chunkW;
+      }
+    }
+  }
+
+  if (currentLine.length > 0 || lines.length === 0) {
+    lines.push(currentLine);
+  }
+  return lines;
+}
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function drawMemoBamVectorLogo(ctx, x, y, size) {
+  const s = size / 512;
+  ctx.save();
+  ctx.translate(x, y);
+
+  const bgGrad = ctx.createLinearGradient(0, 0, size, size);
+  bgGrad.addColorStop(0, '#4F46E5');
+  bgGrad.addColorStop(1, '#0EA5E9');
+  drawRoundedRectPath(ctx, 0, 0, size, size, 112 * s);
+  ctx.fillStyle = bgGrad;
+  ctx.fill();
+
+  drawRoundedRectPath(ctx, 96 * s, 108 * s, 320 * s, 296 * s, 32 * s);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.fill();
+
+  drawRoundedRectPath(ctx, 132 * s, 156 * s, 176 * s, 24 * s, 12 * s);
+  ctx.fillStyle = '#4F46E5';
+  ctx.fill();
+
+  drawRoundedRectPath(ctx, 132 * s, 206 * s, 248 * s, 18 * s, 9 * s);
+  ctx.fillStyle = '#94A3B8';
+  ctx.fill();
+
+  drawRoundedRectPath(ctx, 132 * s, 244 * s, 210 * s, 18 * s, 9 * s);
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fill();
+
+  drawRoundedRectPath(ctx, 132 * s, 298 * s, 128 * s, 62 * s, 14 * s);
+  ctx.fillStyle = '#EEF2FF';
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.2, 6 * s);
+  ctx.strokeStyle = '#4F46E5';
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(168 * s, 329 * s);
+  ctx.lineTo(186 * s, 347 * s);
+  ctx.lineTo(222 * s, 311 * s);
+  ctx.strokeStyle = '#4F46E5';
+  ctx.lineWidth = Math.max(1.6, 10 * s);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(348 * s, 329 * s, 34 * s, 0, Math.PI * 2);
+  ctx.fillStyle = '#10B981';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(348 * s, 313 * s);
+  ctx.lineTo(348 * s, 345 * s);
+  ctx.moveTo(332 * s, 329 * s);
+  ctx.lineTo(364 * s, 329 * s);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(1.5, 9 * s);
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawVectorCheckbox(ctx, x, y, size, checked, isDark) {
+  ctx.save();
+  drawRoundedRectPath(ctx, x, y, size, size, 5);
+  if (checked) {
+    ctx.fillStyle = '#2563EB';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x + size * 0.25, y + size * 0.52);
+    ctx.lineTo(x + size * 0.44, y + size * 0.72);
+    ctx.lineTo(x + size * 0.77, y + size * 0.3);
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = isDark ? 'rgba(30, 41, 59, 0.8)' : '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = isDark ? '#64748B' : '#94A3B8';
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+async function renderDiaryShareScreenBlob(entry, cardTheme = 'light') {
+  const isDark = cardTheme === 'dark';
+  const dpr = 2;
+  const W = 720;
+  const outerPad = 26;
+  const cardX = outerPad;
+  const cardY = outerPad;
+  const cardW = W - outerPad * 2;
+  const innerPadX = 28;
+  const contentX = cardX + innerPadX;
+  const contentW = cardW - innerPadX * 2;
+
+  const measureCanvas = document.createElement('canvas');
+  const mctx = measureCanvas.getContext('2d');
+
+  const bodyFontSize = 16.5;
+  const lineHeight = 26;
+  const prefixIndent = 28;
+  const textAreaLeftPad = 16; // space after vertical accent bar
+
+  const cat = getCategoryById(entry.CategoryId);
+  const accentHex = cat && /^#[0-9a-fA-F]{6}$/.test(cat.Color || '')
+    ? cat.Color
+    : '#4F46E5';
+
+  // 1. Measure rich text blocks
+  const rawBlocks = parseDiaryEntryRichBlocks(entry);
+  const laidOutBlocks = rawBlocks.map((b) => {
+    if (b.isSpacer) return { ...b, lines: [], height: 12 };
+    const indent = b.prefix ? prefixIndent : 0;
+    const availW = contentW - textAreaLeftPad - indent;
+    const lines = wrapStyledRuns(mctx, b.runs, availW, bodyFontSize);
+    return { ...b, indent, lines, height: Math.max(1, lines.length) * lineHeight + 6 };
+  });
+
+  const totalBodyHeight = Math.max(
+    44,
+    laidOutBlocks.reduce((acc, b) => acc + b.height, 0) - 6
+  );
+
+  // 2. Measure attachment chips if any
+  const atts = entry.Attachments || [];
+  const chipRows = [];
+  if (atts.length > 0) {
+    setShareCanvasFont(mctx, 12.5, true, false);
+    let row = [];
+    let rowW = 0;
+    for (const att of atts) {
+      const label = `${att.IsDirectory ? '📁' : '📎'} ${att.FileName || 'allegato'}`;
+      let displayLabel = label;
+      if (displayLabel.length > 52) displayLabel = displayLabel.slice(0, 49) + '…';
+      const chipW = Math.min(contentW, mctx.measureText(displayLabel).width + 22);
+      if (row.length > 0 && rowW + chipW + 8 > contentW) {
+        chipRows.push(row);
+        row = [{ label: displayLabel, width: chipW }];
+        rowW = chipW;
+      } else {
+        row.push({ label: displayLabel, width: chipW });
+        rowW += (row.length > 1 ? 8 : 0) + chipW;
+      }
+    }
+    if (row.length > 0) chipRows.push(row);
+  }
+
+  const headerH = 68;
+  const accentBarH = 3;
+  const metaRowH = 48;
+  const bodyTopPad = 6;
+  const bodyBottomPad = 22;
+  const attSectionH = chipRows.length > 0
+    ? 34 + chipRows.length * 30 + 14
+    : 0;
+  const footerH = 42;
+
+  const cardH = headerH + accentBarH + metaRowH + bodyTopPad + totalBodyHeight + bodyBottomPad + attSectionH + footerH;
+  const H = cardH + outerPad * 2;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  // 3. Outer studio gradient backdrop
+  const outerGrad = ctx.createLinearGradient(0, 0, W, H);
+  if (isDark) {
+    outerGrad.addColorStop(0, '#070B14');
+    outerGrad.addColorStop(0.5, '#0F172A');
+    outerGrad.addColorStop(1, '#1A163A');
+  } else {
+    outerGrad.addColorStop(0, '#E0E7FF');
+    outerGrad.addColorStop(0.5, '#EFF6FF');
+    outerGrad.addColorStop(1, '#E0F2FE');
+  }
+  ctx.fillStyle = outerGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle ambient glow
+  const glow = ctx.createRadialGradient(W * 0.15, H * 0.1, 10, W * 0.15, H * 0.1, 280);
+  glow.addColorStop(0, rgbaFromHex(accentHex, isDark ? 0.22 : 0.14));
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  // 4. Main Card container + shadow
+  ctx.save();
+  ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(15, 23, 42, 0.14)';
+  ctx.shadowBlur = 26;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 10;
+  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 20);
+  ctx.fillStyle = isDark ? '#0B1120' : '#FFFFFF';
+  ctx.fill();
+  ctx.restore();
+
+  // Clip everything inside card rounded rect
+  ctx.save();
+  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 20);
+  ctx.clip();
+
+  // 5. Card Header Band
+  const hdrGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + headerH);
+  hdrGrad.addColorStop(0, '#0F172A');
+  hdrGrad.addColorStop(0.6, '#1E1B4B');
+  hdrGrad.addColorStop(1, '#172554');
+  ctx.fillStyle = hdrGrad;
+  ctx.fillRect(cardX, cardY, cardW, headerH);
+
+  drawMemoBamVectorLogo(ctx, contentX, cardY + 15, 38);
+
+  setShareCanvasFont(ctx, 18, true, false);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText('MemoBam', contentX + 49, cardY + 33);
+
+  setShareCanvasFont(ctx, 10.5, true, false);
+  ctx.fillStyle = '#93C5FD';
+  ctx.fillText('DIARIO GIORNALIERO', contentX + 49, cardY + 49);
+
+  // Date & Time glass pill on right of header
+  const stampText = `📅 ${formatDiaryShareStamp(entry.Timestamp)}`;
+  setShareCanvasFont(ctx, 12.5, true, false);
+  const stampW = ctx.measureText(stampText).width + 24;
+  const stampH = 30;
+  const stampX = cardX + cardW - innerPadX - stampW;
+  const stampY = cardY + (headerH - stampH) / 2;
+  drawRoundedRectPath(ctx, stampX, stampY, stampW, stampH, 999);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+  ctx.stroke();
+  ctx.fillStyle = '#F1F5F9';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(stampText, stampX + 12, stampY + stampH / 2 + 0.5);
+
+  // Accent bar right under header
+  const barGrad = ctx.createLinearGradient(cardX, 0, cardX + cardW, 0);
+  barGrad.addColorStop(0, accentHex);
+  barGrad.addColorStop(1, '#0EA5E9');
+  ctx.fillStyle = barGrad;
+  ctx.fillRect(cardX, cardY + headerH, cardW, accentBarH);
+
+  // 6. Meta pills row (Status + Category)
+  let cursorY = cardY + headerH + accentBarH + 14;
+  let pillX = contentX;
+
+  const statusLabel = entry.IsDone ? '✓ Completata' : '⏳ Da terminare';
+  setShareCanvasFont(ctx, 12, true, false);
+  const statusW = ctx.measureText(statusLabel).width + 22;
+  const pillH = 25;
+  drawRoundedRectPath(ctx, pillX, cursorY, statusW, pillH, 999);
+  if (entry.IsDone) {
+    ctx.fillStyle = isDark ? 'rgba(16, 185, 129, 0.16)' : '#ECFDF5';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = isDark ? 'rgba(52, 211, 153, 0.4)' : '#A7F3D0';
+    ctx.stroke();
+    ctx.fillStyle = isDark ? '#6EE7B7' : '#047857';
+  } else {
+    ctx.fillStyle = isDark ? 'rgba(245, 158, 11, 0.18)' : '#FEF3C7';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = isDark ? 'rgba(251, 191, 36, 0.45)' : '#FCD34D';
+    ctx.stroke();
+    ctx.fillStyle = isDark ? '#FDE68A' : '#B45309';
+  }
+  ctx.textBaseline = 'middle';
+  ctx.fillText(statusLabel, pillX + 11, cursorY + pillH / 2 + 0.5);
+  pillX += statusW + 10;
+
+  if (cat) {
+    const trimmedCatName = cat.Name.length > 42 ? `${cat.Name.slice(0, 40)}…` : cat.Name;
+    const catLabel = `🏷️ ${trimmedCatName}`;
+    setShareCanvasFont(ctx, 12, true, false);
+    const maxCatW = cardX + cardW - innerPadX - pillX;
+    const catW = Math.min(maxCatW, ctx.measureText(catLabel).width + 22);
+    drawRoundedRectPath(ctx, pillX, cursorY, catW, pillH, 999);
+    ctx.fillStyle = rgbaFromHex(accentHex, isDark ? 0.2 : 0.12);
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = rgbaFromHex(accentHex, isDark ? 0.5 : 0.35);
+    ctx.stroke();
+    ctx.fillStyle = isDark ? '#E2E8F0' : accentHex;
+    ctx.fillText(catLabel, pillX + 11, cursorY + pillH / 2 + 0.5);
+  }
+
+  // 7. Rich Body Content with vertical accent quote bar
+  const bodyStartY = cardY + headerH + accentBarH + metaRowH + bodyTopPad;
+  drawRoundedRectPath(ctx, contentX, bodyStartY + 2, 4, totalBodyHeight - 4, 2);
+  ctx.fillStyle = rgbaFromHex(accentHex, isDark ? 0.85 : 0.75);
+  ctx.fill();
+
+  let blockY = bodyStartY;
+  const textPrimary = isDark ? '#F1F5F9' : '#0F172A';
+  const textChecked = isDark ? '#94A3B8' : '#475569';
+
+  for (const blk of laidOutBlocks) {
+    if (blk.isSpacer) {
+      blockY += blk.height;
+      continue;
+    }
+
+    const baseX = contentX + textAreaLeftPad;
+    if (blk.prefix?.type === 'bullet') {
+      ctx.beginPath();
+      ctx.arc(baseX + 9, blockY + lineHeight / 2, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = isDark ? '#60A5FA' : accentHex;
+      ctx.fill();
+    } else if (blk.prefix?.type === 'check') {
+      drawVectorCheckbox(ctx, baseX + 2, blockY + (lineHeight - 17) / 2, 17, blk.prefix.checked, isDark);
+    }
+
+    const isCheckedLine = blk.prefix?.type === 'check' && blk.prefix.checked;
+    let lineY = blockY;
+    for (const segs of blk.lines) {
+      let runX = baseX + blk.indent;
+      for (const seg of segs) {
+        setShareCanvasFont(ctx, bodyFontSize, seg.bold, seg.italic);
+        ctx.fillStyle = isCheckedLine ? textChecked : textPrimary;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(seg.text, runX, lineY + lineHeight / 2 + 0.5);
+        runX += seg.width;
+      }
+      lineY += lineHeight;
+    }
+
+    blockY += blk.height;
+  }
+
+  // 8. Attachments Section (if present)
+  let sectionY = bodyStartY + totalBodyHeight + bodyBottomPad;
+  if (chipRows.length > 0) {
+    ctx.beginPath();
+    ctx.moveTo(contentX, sectionY);
+    ctx.lineTo(contentX + contentW, sectionY);
+    ctx.strokeStyle = isDark ? '#1E293B' : '#E2E8F0';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    setShareCanvasFont(ctx, 10.5, true, false);
+    ctx.fillStyle = isDark ? '#94A3B8' : '#64748B';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(`ALLEGATI COLLEGATI (${atts.length})`, contentX, sectionY + 21);
+
+    let chipY = sectionY + 30;
+    for (const row of chipRows) {
+      let chipX = contentX;
+      for (const chip of row) {
+        drawRoundedRectPath(ctx, chipX, chipY, chip.width, 24, 6);
+        ctx.fillStyle = isDark ? '#1E293B' : '#F8FAFC';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = isDark ? '#334155' : '#CBD5E1';
+        ctx.stroke();
+
+        setShareCanvasFont(ctx, 12.5, true, false);
+        ctx.fillStyle = isDark ? '#93C5FD' : '#1D4ED8';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(chip.label, chipX + 11, chipY + 12.5);
+        chipX += chip.width + 8;
+      }
+      chipY += 30;
+    }
+    sectionY += attSectionH;
+  }
+
+  // 9. Card Footer
+  const footerY = cardY + cardH - footerH;
+  ctx.fillStyle = isDark ? '#080D1A' : '#F8FAFC';
+  ctx.fillRect(cardX, footerY, cardW, footerH);
+
+  ctx.beginPath();
+  ctx.moveTo(cardX, footerY);
+  ctx.lineTo(cardX + cardW, footerY);
+  ctx.strokeStyle = isDark ? '#1E293B' : '#E2E8F0';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  setShareCanvasFont(ctx, 11.5, true, false);
+  ctx.fillStyle = isDark ? '#64748B' : '#64748B';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('📓 Scheda Diario • MemoBam', contentX, footerY + footerH / 2 + 0.5);
+
+  const brandUrl = 'ambruno1968.github.io/MemoBam';
+  setShareCanvasFont(ctx, 11.5, false, false);
+  const urlW = ctx.measureText(brandUrl).width;
+  ctx.fillStyle = isDark ? '#60A5FA' : '#2563EB';
+  ctx.fillText(brandUrl, cardX + cardW - innerPadX - urlW, footerY + footerH / 2 + 0.5);
+
+  ctx.restore(); // end clip
+
+  // Outer card crisp border
+  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 20);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.22)' : '#CBD5E1';
+  ctx.stroke();
+
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), 'image/png');
+  });
+}
+
+async function refreshDiaryShareCardPreview() {
+  const entry = diaryShareState.entry;
+  if (!entry) return;
+
+  const isDark = diaryShareState.cardTheme === 'dark';
+  els.diaryShareThemeBtn.textContent = isDark ? '☀️ Card Chiara' : '🌙 Card Scura';
+
+  const blob = await renderDiaryShareScreenBlob(entry, diaryShareState.cardTheme);
+  if (!blob) return;
+
+  if (diaryShareState.previewUrl) {
+    URL.revokeObjectURL(diaryShareState.previewUrl);
+  }
+  const fileName = buildDiaryShareFileName(entry.Timestamp);
+  diaryShareState.pngBlob = blob;
+  diaryShareState.fileName = fileName;
+  diaryShareState.pngFile = new File([blob], fileName, { type: 'image/png' });
+  diaryShareState.previewUrl = URL.createObjectURL(blob);
+  els.diarySharePreviewImg.src = diaryShareState.previewUrl;
+}
+
+function closeDiaryShareModal() {
+  els.diaryShareModal.classList.add('hidden');
+  if (diaryShareState.previewUrl) {
+    URL.revokeObjectURL(diaryShareState.previewUrl);
+    diaryShareState.previewUrl = null;
+  }
+}
+
+async function openDiaryShareModal(entry) {
+  if (!entry) return;
+  const currentAppTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  diaryShareState.entry = entry;
+  diaryShareState.cardTheme = currentAppTheme;
+  diaryShareState.shareTitle = `Diario MemoBam ${formatDateIt(entry.Timestamp)}`;
+  diaryShareState.shareText = buildDiaryPlainShareText(entry);
+  diaryShareState.attachmentFiles = [];
+
+  await withBusy('Creazione Screen riga diario...', async () => {
+    await refreshDiaryShareCardPreview();
+    if ((entry.Attachments || []).length > 0) {
+      diaryShareState.attachmentFiles = await collectAttachmentsAsFiles(entry.Attachments, true);
+    }
+  });
+
+  const canNativeShare = typeof navigator.share === 'function';
+  els.diaryShareSystemBtn.classList.toggle('hidden', !canNativeShare);
+  els.diaryShareModal.classList.remove('hidden');
+}
+
+async function copyDiaryShareScreenToClipboard() {
+  const blob = diaryShareState.pngBlob;
+  if (!blob) return false;
+  if (navigator.clipboard?.write && typeof window.ClipboardItem === 'function') {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      showToast('📸 Screen copiato negli appunti! Incollalo con Ctrl+V su WhatsApp, Mail o Teams');
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  triggerFileDownload(blob, diaryShareState.fileName);
+  showToast('💾 Appunti immagine non supportati qui: Screen scaricato in PNG');
+  return false;
+}
+
+async function saveDiaryShareScreenPng() {
+  const blob = diaryShareState.pngBlob;
+  if (!blob) return;
+  const fileName = diaryShareState.fileName || 'MemoBam_Diario.png';
+  if (typeof window.showSaveFilePicker === 'function') {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: fileName,
+        types: [{
+          description: 'Immagine PNG',
+          accept: { 'image/png': ['.png'] }
+        }]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      showToast(`💾 Screen salvato: "${handle.name}"`);
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+  }
+  triggerFileDownload(blob, fileName);
+  showToast(`💾 Download "${fileName}" avviato`);
+}
+
 async function shareItem(type, item) {
   if (!item) return;
+  if (type === 'diary') {
+    await openDiaryShareModal(item);
+    return;
+  }
+
   let title = 'MemoBam';
   let bodyLines = [];
   let files = [];
@@ -1448,12 +2240,6 @@ async function shareItem(type, item) {
           files.push(new File([blob], item.OriginalFileName || 'documento', { type: blob.type || 'application/octet-stream' }));
         }
       }
-    } else if (type === 'diary') {
-      title = `Diario ${formatDateIt(item.Timestamp)}`;
-      bodyLines.push(`📓 Diario (${formatDateIt(item.Timestamp)} ${formatTimeIt(item.Timestamp)})`);
-      if (catName) bodyLines.push(`🏷️ Categoria: ${catName}`);
-      if (item.Text) bodyLines.push(`\n${item.Text}`);
-      files = await collectAttachmentsAsFiles(item.Attachments, true);
     } else if (type === 'notes') {
       title = item.Title || 'Post-IT MemoBam';
       bodyLines.push(`📝 ${title}`);
@@ -1773,12 +2559,18 @@ function bindEvents() {
     if (e.key === 'Escape') {
       if (!els.topbarMenuDropdown.classList.contains('hidden')) els.topbarMenuDropdown.classList.add('hidden');
       else if (!els.quickNotesDropdown.classList.contains('hidden')) els.quickNotesDropdown.classList.add('hidden');
+      else if (!els.diaryShareModal.classList.contains('hidden')) closeDiaryShareModal();
       else if (!els.filePreviewModal.classList.contains('hidden')) closeFilePreview();
       else if (!els.categoriesModal.classList.contains('hidden')) els.categoriesModal.classList.add('hidden');
       else if (!els.diaryDetailModal.classList.contains('hidden')) els.diaryDetailModal.classList.add('hidden');
       else if (!els.noteDetailModal.classList.contains('hidden')) els.noteDetailModal.classList.add('hidden');
       else if (!els.creditsModal.classList.contains('hidden')) els.creditsModal.classList.add('hidden');
       else if (!els.globalSearchPopup.classList.contains('hidden')) els.globalSearchPopup.classList.add('hidden');
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !els.diaryShareModal.classList.contains('hidden')) {
+      if (!window.getSelection()?.toString()) {
+        e.preventDefault();
+        copyDiaryShareScreenToClipboard();
+      }
     }
   });
 
@@ -2338,7 +3130,69 @@ function bindEvents() {
   els.cancelDiaryDetailBtn.addEventListener('click', () => els.diaryDetailModal.classList.add('hidden'));
   els.detailShareBtn.addEventListener('click', async () => {
     const entry = state.diary.find((e) => e.Id === state.detailDiaryId);
-    if (entry) await shareItem('diary', entry);
+    if (!entry) return;
+    const liveHtml = serializeEditorHtml(els.detailEditor);
+    const liveText = extractEditorPlainText(els.detailEditor);
+    await shareItem('diary', {
+      ...entry,
+      IsDone: els.detailDoneChk.checked,
+      CategoryId: els.detailCategorySelect.value || null,
+      RichContentHtml: liveHtml || entry.RichContentHtml,
+      Text: liveText || entry.Text
+    });
+  });
+
+  // Diary Share Screen Modal
+  els.closeDiaryShareModalBtn.addEventListener('click', closeDiaryShareModal);
+  els.cancelDiaryShareBtn.addEventListener('click', closeDiaryShareModal);
+  els.diaryShareModal.addEventListener('click', (e) => {
+    if (e.target === els.diaryShareModal) closeDiaryShareModal();
+  });
+  els.diaryShareThemeBtn.addEventListener('click', async () => {
+    diaryShareState.cardTheme = diaryShareState.cardTheme === 'dark' ? 'light' : 'dark';
+    await refreshDiaryShareCardPreview();
+  });
+  els.diaryShareCopyImgBtn.addEventListener('click', copyDiaryShareScreenToClipboard);
+  els.diaryShareDownloadBtn.addEventListener('click', saveDiaryShareScreenPng);
+  els.diaryShareCopyTextBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(diaryShareState.shareText || '');
+      showToast('📋 Testo della nota copiato negli appunti');
+    } catch {
+      showToast('Impossibile copiare il testo negli appunti');
+    }
+  });
+  els.diaryShareSystemBtn.addEventListener('click', async () => {
+    if (!navigator.share) return;
+    // Files are already prepared in memory so user activation is preserved synchronously on PC
+    const candidateFiles = [
+      ...(diaryShareState.pngFile ? [diaryShareState.pngFile] : []),
+      ...(diaryShareState.attachmentFiles || [])
+    ];
+    try {
+      if (candidateFiles.length > 0 && navigator.canShare?.({ files: candidateFiles })) {
+        await navigator.share({
+          title: diaryShareState.shareTitle,
+          text: diaryShareState.shareText,
+          files: candidateFiles
+        });
+        return;
+      }
+      if (diaryShareState.pngFile && navigator.canShare?.({ files: [diaryShareState.pngFile] })) {
+        await navigator.share({
+          title: diaryShareState.shareTitle,
+          files: [diaryShareState.pngFile]
+        });
+        return;
+      }
+      await navigator.share({
+        title: diaryShareState.shareTitle,
+        text: diaryShareState.shareText
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      await copyDiaryShareScreenToClipboard();
+    }
   });
   els.moveDiaryToArchiveBtn.addEventListener('click', () => convertItem('diary', 'archive', state.detailDiaryId));
   els.moveDiaryToNoteBtn.addEventListener('click', () => convertItem('diary', 'notes', state.detailDiaryId));
