@@ -96,6 +96,7 @@ const els = {
   navPendingBadge: document.getElementById('navPendingBadge'),
 
   dropPane: document.getElementById('dropPane'),
+  dropPaneHeading: document.getElementById('dropPaneHeading'),
   customTitleInput: document.getElementById('customTitleInput'),
   customNotesInput: document.getElementById('customNotesInput'),
   customCategorySelect: document.getElementById('customCategorySelect'),
@@ -2466,6 +2467,10 @@ async function renderSettingsPanels() {
 function switchSection(section) {
   state.activeSection = section;
 
+  if (els.dropPaneHeading) {
+    els.dropPaneHeading.textContent = section === 'diary' ? 'Allega documento' : 'Archivia documento';
+  }
+
   // Desktop tabs
   els.archiveTabBtn.classList.toggle('active', section === 'archive');
   els.diaryTabBtn.classList.toggle('active', section === 'diary');
@@ -3027,11 +3032,12 @@ function bindEvents() {
 
     const richHtml = serializeEditorHtml(els.diaryEditor);
     const categoryId = els.diaryCategorySelect.value || null;
+    const todayStr = getTodayDateStr();
     try {
       const entry = await withBusy('Salvataggio nota diario...', async () => {
         const created = await storage.addDiaryEntry(
           text,
-          state.diaryDateFilter || getTodayDateStr(),
+          todayStr,
           richHtml || null,
           categoryId
         );
@@ -3044,6 +3050,10 @@ function bindEvents() {
       });
       els.diaryEditor.innerHTML = '';
       els.diaryCategorySelect.value = '';
+      if (state.diaryDateFilter && state.diaryDateFilter !== todayStr) {
+        state.diaryDateFilter = todayStr;
+        els.diaryDateInput.value = todayStr;
+      }
       await reloadData();
       showStatus(`Diario registrato (${formatDateIt(entry.Timestamp)} ${formatTimeIt(entry.Timestamp)})`);
     } catch (err) {

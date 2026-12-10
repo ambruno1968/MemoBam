@@ -3,6 +3,14 @@
 Tutte le modifiche rilevanti a **MemoBam** sono documentate in questo file.
 Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e il progetto adotta il [Semantic Versioning](https://semver.org/lang/it/).
 
+## [2.2.1] - 2026-12-10
+
+### Migliorato
+- **Intestazione pannello laterale contestuale**: quando è attiva la scheda **Diario**, il titolo del pannello di sinistra diventa **`Allega documento`**, mantenendo **`Archivia documento`** nella scheda **Archivio Documenti**.
+
+### Risolto
+- **Data di salvataggio nuove righe Diario**: le nuove attività scritte nel diario vengono sempre registrate con la data del giorno corrente invece che con la data selezionata nel filtro di visualizzazione; se il filtro era impostato su un giorno diverso, viene riportato automaticamente alla data odierna dopo il salvataggio.
+
 ## [2.2.0] - 2026-12-01
 
 ### Aggiunto
